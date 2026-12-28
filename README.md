@@ -1,4 +1,4 @@
-<<<<<<< HEAD
+
 # SAP S/4HANA → Salesforce Order Integration (MuleSoft, API-led)
 
 An end-to-end integration built with **MuleSoft (Mule 4)** that reads product master data from the **SAP S/4HANA Cloud API** and creates or updates **Orders in Salesforce**, using **API-led connectivity** (System, Process and Experience layers).
