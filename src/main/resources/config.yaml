@@ -1,0 +1,14 @@
+erp:
+  host: "sandbox.api.sap.com"
+  port: "443"
+  basePath: "/s4hanacloud/sap/opu/odata/sap/API_PRODUCT_SRV"
+  apiKey: "YOUR_SAP_API_KEY"
+
+salesforce:
+  username: "YOUR_SF_USERNAME"
+  password: "YOUR_SF_PASSWORD"
+  securityToken: "YOUR_SF_TOKEN"
+
+http:
+  host: "0.0.0.0"
+  port: "8081"

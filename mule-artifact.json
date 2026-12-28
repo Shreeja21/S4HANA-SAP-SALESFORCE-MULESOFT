@@ -1,0 +1,9 @@
+{
+    "minMuleVersion": "4.4.0",
+    "javaSpecificationVersions": ["17"],
+    "secureProperties": [
+        "sap.password",
+        "salesforce.password",
+        "salesforce.securityToken"
+    ]
+}

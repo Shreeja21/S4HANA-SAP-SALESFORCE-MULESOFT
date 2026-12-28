@@ -1,0 +1,181 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mule xmlns="http://www.mulesoft.org/schema/mule/core"
+      xmlns:ee="http://www.mulesoft.org/schema/mule/ee/core"
+      xmlns:http="http://www.mulesoft.org/schema/mule/http"
+      xmlns:salesforce="http://www.mulesoft.org/schema/mule/salesforce"
+      xmlns:compression="http://www.mulesoft.org/schema/mule/compression"
+      xmlns:doc="http://www.mulesoft.org/schema/mule/documentation"
+      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+      xsi:schemaLocation="
+        http://www.mulesoft.org/schema/mule/core http://www.mulesoft.org/schema/mule/core/current/mule.xsd
+        http://www.mulesoft.org/schema/mule/ee/core http://www.mulesoft.org/schema/mule/ee/core/current/mule-ee.xsd
+        http://www.mulesoft.org/schema/mule/http http://www.mulesoft.org/schema/mule/http/current/mule-http.xsd
+        http://www.mulesoft.org/schema/mule/salesforce http://www.mulesoft.org/schema/mule/salesforce/current/mule-salesforce.xsd
+        http://www.mulesoft.org/schema/mule/compression http://www.mulesoft.org/schema/mule/compression/current/mule-compression.xsd">
+
+    <configuration-properties file="config.yaml"/>
+
+    <!-- Connection configs -->
+    <http:listener-config name="HTTP_Listener_config" doc:name="HTTP Listener">
+        <http:listener-connection host="${http.host}" port="${http.port}"/>
+    </http:listener-config>
+
+    <http:request-config name="S4HANA_Config" doc:name="SAP S/4HANA Cloud Config">
+        <http:request-connection host="${erp.host}" port="${erp.port}" protocol="HTTPS"/>
+    </http:request-config>
+
+    <http:request-config name="Internal_API_Config" doc:name="Internal API Config">
+        <http:request-connection host="localhost" port="${http.port}" protocol="HTTP"/>
+    </http:request-config>
+
+    <salesforce:sfdc-config name="Salesforce_Config" doc:name="Salesforce Config">
+        <salesforce:basic-connection
+            username="${salesforce.username}"
+            password="${salesforce.password}"
+            securityToken="${salesforce.securityToken}"/>
+    </salesforce:sfdc-config>
+
+    <!-- Flow: S/4HANA Products System API -->
+    <flow name="s4hana-products-system">
+        <http:listener config-ref="HTTP_Listener_config" path="/api/erp/Products"/>
+        <http:request config-ref="S4HANA_Config" method="GET" path="${erp.basePath}/A_Product" doc:name="Fetch Products from S/4HANA">
+            <http:headers><![CDATA[#[{
+                'Accept': 'application/json',
+                'Accept-Encoding': 'identity',
+                'APIKey': p('erp.apiKey')
+            }]]]></http:headers>
+            <http:query-params><![CDATA[#[
+                { '\$expand': 'to_Description', '\$top': '50' } ++ (
+                  if (isEmpty(attributes.queryParams.productId)) {}
+                  else { '\$filter': "Product eq '" ++ attributes.queryParams.productId ++ "'" }
+                )
+            ]]]></http:query-params>
+        </http:request>
+        <!-- SAP API Hub always returns gzip-compressed bodies: decompress before parsing -->
+        <compression:decompress doc:name="Decompress GZIP" outputMimeType="application/json">
+            <compression:decompressor>
+                <compression:gzip-decompressor/>
+            </compression:decompressor>
+        </compression:decompress>
+        <ee:transform doc:name="Map S/4HANA Product to Canonical Model">
+            <ee:message>
+                <ee:set-payload><![CDATA[
+%dw 2.0
+output application/json
+fun englishName(p) =
+    ((p.to_Description.results default []) filter ($.Language == "EN"))[0].ProductDescription
+---
+{
+  d: {
+    results: (payload.d.results default []) map (p) -> {
+      ProductID: p.Product,
+      Name: englishName(p),
+      Description: englishName(p),
+      ProductType: p.ProductType,
+      Category: p.ProductGroup,
+      BaseUnit: p.BaseUnit,
+      WeightMeasure: p.GrossWeight,
+      DimUnit: p.WeightUnit,
+      SupplierName: null,
+      Price: null,
+      CurrencyCode: null
+    }
+  }
+}
+]]></ee:set-payload>
+            </ee:message>
+        </ee:transform>
+        <logger level="INFO" message="[System API] S/4HANA Products: #[sizeOf(payload.d.results)] record(s)" doc:name="Log S/4HANA Response"/>
+        <error-handler>
+            <on-error-continue type="ANY">
+                <logger level="ERROR" message="[System API] Error fetching S/4HANA Products: #[error.description]"/>
+                <set-payload value="#[output application/json --- { error: true, detail: error.description }]" doc:name="Set Error Payload"/>
+            </on-error-continue>
+        </error-handler>
+    </flow>
+
+    <!-- Flow: Order Process API -->
+    <flow name="order-process-api">
+        <http:listener config-ref="HTTP_Listener_config" path="/api/process/Orders"/>
+
+        <http:request config-ref="Internal_API_Config" method="GET" path="/api/erp/Products" doc:name="Get Product via S/4HANA System API">
+            <http:headers><![CDATA[#[{ 'Accept': 'application/json' }]]]></http:headers>
+            <http:query-params><![CDATA[#[{ productId: attributes.queryParams.productId }]]]></http:query-params>
+        </http:request>
+
+        <!-- Look up the customer Account in Salesforce instead of hardcoding an org-specific Id -->
+        <salesforce:query config-ref="Salesforce_Config" doc:name="Find Customer Account" target="accountId" targetValue="#[(payload default [])[0].Id]">
+            <salesforce:salesforce-query><![CDATA[SELECT Id FROM Account ORDER BY CreatedDate LIMIT 1]]></salesforce:salesforce-query>
+        </salesforce:query>
+
+        <ee:transform doc:name="Build Salesforce Order Payload">
+            <ee:message>
+                <ee:set-payload><![CDATA[
+%dw 2.0
+output application/java
+var p = (payload.d.results default [])[0] default {}
+var dateStr = (attributes.queryParams.date default now() as String {format: "yyyy-MM-dd"})
+fun toNumber(v) = if (isEmpty(v)) null else v as Number
+---
+[{
+  AccountId: vars.accountId,
+  EffectiveDate: dateStr as Date {format: "yyyy-MM-dd"},
+  Status: "Draft",
+  Name: "S4H-" ++ (p.ProductID default "UNKNOWN"),
+  External_Order_Number__c: upper(p.ProductID default "UNKNOWN") ++ "-S4H",
+  Supplier__c: p.SupplierName,
+  Weight__c: toNumber(p.WeightMeasure),
+  Dimensions_Unit__c: p.DimUnit,
+  Category__c: p.Category,
+  Description__c: p.Name,
+  TotalAmount__c: toNumber(p.Price),
+  Customer_Email__c: "customer@example.com"
+}]
+]]></ee:set-payload>
+            </ee:message>
+        </ee:transform>
+
+        <!-- Upsert by External ID: the same ERP order sent twice updates instead of duplicating (idempotent) -->
+        <salesforce:upsert config-ref="Salesforce_Config" objectType="Order" externalIdFieldName="External_Order_Number__c" doc:name="Upsert Order in Salesforce"/>
+
+        <ee:transform doc:name="Format Salesforce Response">
+            <ee:message>
+                <ee:set-payload><![CDATA[
+%dw 2.0
+output application/json
+---
+{
+  accountId: vars.accountId,
+  results: payload.items map ((item) -> {
+    id        : item.id,
+    success   : item.successful,
+    statusCode: item.statusCode,
+    message   : item.message
+  })
+}
+]]></ee:set-payload>
+            </ee:message>
+        </ee:transform>
+
+        <logger level="INFO" message="[Process API] Salesforce Response: #[payload]" doc:name="Log Salesforce Response"/>
+
+        <error-handler>
+            <on-error-propagate type="ANY">
+                <logger level="ERROR" message="[Process API] Error creating order in Salesforce: #[error.description]"/>
+                <set-payload value="#[output application/json --- { error: true, message: error.description }]" doc:name="Set Order Error Payload"/>
+            </on-error-propagate>
+        </error-handler>
+    </flow>
+
+    <!-- Flow: Experience API -->
+    <flow name="experience-api">
+        <http:listener config-ref="HTTP_Listener_config" path="/process-order"/>
+        <logger level="INFO" message="[Experience API] Incoming request: #[attributes.queryParams]" doc:name="Log Incoming Request"/>
+        <http:request config-ref="Internal_API_Config" method="GET" path="/api/process/Orders" doc:name="Send Order to Process API">
+            <http:query-params><![CDATA[#[{ productId: attributes.queryParams.productId, date: attributes.queryParams.date default now() as String {format: "yyyy-MM-dd"} }]]]></http:query-params>
+        </http:request>
+        <logger level="INFO" message="[Experience API] Response from Process API: #[payload]" doc:name="Log Process API Response"/>
+        <set-payload value="#[payload]" doc:name="Send Order Confirmation to Client"/>
+    </flow>
+
+</mule>

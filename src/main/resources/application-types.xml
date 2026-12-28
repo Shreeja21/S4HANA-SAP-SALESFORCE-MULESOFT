@@ -1,0 +1,25 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<types:mule xmlns:types="http://www.mulesoft.org/schema/mule/types">
+  <types:catalog>
+    <types:type name="SAPProductExample" format="json">
+      <types:shape format="weave" example="examples/sap-example.json"><![CDATA[%dw 2.0
+
+type SAPProductExample = {|
+  d: {|
+    results: Array<{|      ProductID: String,       Name: String,       Price: Number {"typeId": "double"},       CurrencyCode: String    |}>
+  |}
+|} {"example": "{\\\"d\\\":{\\\"results\\\":[{\\\"ProductID\\\":\\\"HT-1000\\\",\\\"Name\\\":\\\"Notebook Basic 15\\\",\\\"Price\\\":950.0,\\\"CurrencyCode\\\":\\\"USD\\\"}]}}"}
+
+]]></types:shape>
+    </types:type>
+  </types:catalog>
+  <types:enrichment select="#6dd60b2e-64df-4e6a-9e2a-e73b3c002a5d">
+    <types:processor-declaration>
+      <types:input-event>
+        <types:message>
+          <types:payload type="SAPProductExample"/>
+        </types:message>
+      </types:input-event>
+    </types:processor-declaration>
+  </types:enrichment>
+</types:mule>
