@@ -1,9 +1,48 @@
+# MuleSoft / Maven
 target/
 .mule/
 .settings/
 .project
 .classpath
-.DS_Store
-*.log
 salesforce/.sf/
 salesforce/.sfdx/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+dist/
+*.egg-info/
+.pytest_cache/
+.coverage
+htmlcov/
+.ipynb_checkpoints/
+
+# Virtual Environments
+.env
+.envrc
+.venv/
+venv/
+ENV/
+env/
+conda-meta/
+
+# IDE
+.idea/
+.vscode/
+
+# Operating System
+.DS_Store
+Thumbs.db
+
+# Logs and Temporary Files
+*.log
+*.tmp
+tempCodeRunnerFile.py
+
+# Security
+*.pem
+*.key
